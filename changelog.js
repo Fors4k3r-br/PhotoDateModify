@@ -1,7 +1,14 @@
-export const APP_VERSION = '0.7.6';
-export const APP_BUILD = 106;
+export const APP_VERSION = '0.7.7';
+export const APP_BUILD = 107;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.7', build: 107, date: '2026-12-26',
+    changes: [
+      'Os APKs Free e Pro mostram a preparação da galeria, dos arquivos e da pasta antes do carregamento das fotos.',
+      'A barra acompanha a leitura das fotos da galeria e da pasta e mantém o avanço ao passar para o processamento.'
+    ]
+  },
   {
     version: '0.7.6', build: 106, date: '2026-12-26',
     changes: [

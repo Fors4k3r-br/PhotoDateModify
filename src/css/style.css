@@ -406,6 +406,14 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
   background: repeating-linear-gradient(45deg, var(--primary) 0 12px, #4b82e3 12px 24px); background-size: 34px 34px;
   animation: stripes 1s linear infinite;
 }
+#loadProgress.preparing .bar {
+  width: 35% !important;
+  animation: import-pending 1s ease-in-out infinite alternate;
+}
+@keyframes import-pending { from { transform: translateX(0); } to { transform: translateX(185%); } }
+@media (prefers-reduced-motion: reduce) {
+  #loadProgress.preparing .bar { animation: none; }
+}
 .progress .bar.done { animation: none; background: var(--ok); }
 .small-note { margin-top: 10px; font-size: 0.82rem; }
 @keyframes stripes { to { background-position: 34px 0; } }

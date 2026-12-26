@@ -141,7 +141,7 @@ function base64ToBytes(base64) {
   return bytes;
 }
 
-export async function pickNativeAndroidMedia(beforeRead = null) {
+export async function pickNativeAndroidMedia(beforeRead = null, onRead = null) {
   const bridge = getSafBridge();
   if (!isAndroidCapacitor() || !bridge || typeof bridge.pickMedia !== 'function') return null;
 
@@ -151,7 +151,8 @@ export async function pickNativeAndroidMedia(beforeRead = null) {
   if (typeof beforeRead === 'function' && rows.length) await beforeRead(rows);
   const entries = [];
 
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
+    onRead?.(index, rows.length);
     const uri = row?.safUri || row?.uri;
     if (!uri) continue;
     const name = row.name || 'foto';

@@ -291,6 +291,7 @@ function chooseGpsReplacement(items, otherCount) {
    Barras de progresso
    ============================================================ */
 function makeProgress(root) {
+  let hideTimer;
   const label = $('.label', root);
   const pct = $('.pct', root);
   const bar = $('.bar', root);
@@ -300,11 +301,14 @@ function makeProgress(root) {
     visible: () => Boolean(root && !root.hidden),
     set(fraction, text) {
       if (!root) return;
+      clearTimeout(hideTimer);
+      const preparing = fraction === null;
+      root.classList.toggle('preparing', preparing);
       api.base = text;
       const value = Math.max(0, Math.min(100, Math.round(fraction * 100)));
       root.hidden = false;
       if (label) label.textContent = text + api.suffix;
-      if (pct) pct.textContent = `${value}%`;
+      if (pct) pct.textContent = preparing ? '' : `${value}%`;
       if (bar) {
         bar.style.width = `${value}%`;
         bar.classList.toggle('done', value >= 100);
@@ -315,8 +319,10 @@ function makeProgress(root) {
     },
     hide(delay = 0) {
       if (!root) return;
-      setTimeout(() => {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
         root.hidden = true;
+        root.classList.remove('preparing');
       }, delay);
     }
   };
@@ -2370,7 +2376,20 @@ async function retrySingleGalleryCopy(itemId) {
   }
 }
 
-async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false, browserReturnWaitMs = null } = {}) {
+// Permite ao WebView pintar o indicador antes da preparação do lote.
+// O limite evita esperar indefinidamente se o seletor ainda cobrir o app.
+function showImportPreparation(text) {
+  loadProgress.set(null, text);
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, 100);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      clearTimeout(timer);
+      resolve();
+    }));
+  });
+}
+
+async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false, browserReturnWaitMs = null, preloaded = false } = {}) {
   const sessionGeneration = importSessionGeneration;
   const isStaleSession = () => sessionGeneration !== importSessionGeneration;
   if (state.loading) {
@@ -2378,6 +2397,10 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     return;
   }
 
+  const progress = fraction => preloaded ? 0.5 + 0.5 * fraction : fraction;
+  if (isNativeAndroid && source === 'files' && entries.length) {
+    await showImportPreparation('Preparando ' + plural(entries.length, 'foto', 'fotos') + '…');
+  }
   const candidateItems = [];
 
   for (const entry of entries) {
@@ -2416,6 +2439,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   }
 
   if (!candidateItems.length) {
+    if (isNativeAndroid) loadProgress.hide();
     toast('Nenhuma foto compatível encontrada (JPG, PNG, HEIC, TIFF ou WEBP).', 'error');
     return;
   }
@@ -2501,7 +2525,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     cancelLoadBtn.hidden = false;
     cancelLoadBtn.disabled = false;
   }
-  loadProgress.set(0, 'Iniciando carregamento…');
+  loadProgress.set(progress(0), 'Iniciando carregamento…');
   updateChrome();
 
   const addedItems = [];
@@ -2520,7 +2544,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           break;
         }
         const item = candidateItems[i];
-        loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
+        loadProgress.set(progress((i / candidateItems.length) * 0.4), `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
 
           const stagingPromise = immediateStagingPromises.get(item.id) || stageGalleryFile(
@@ -2616,7 +2640,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         break;
       }
       const item = addedItems[n];
-      loadProgress.set(baseFraction + (n / addedItems.length) * spanFraction, `Carregando ${n + 1} de ${addedItems.length} · ${item.file.name}`);
+      loadProgress.set(progress(baseFraction + (n / addedItems.length) * spanFraction), `Carregando ${n + 1} de ${addedItems.length} · ${item.file.name}`);
 
       if (item.copyFailed) {
         continue;
@@ -2837,8 +2861,24 @@ if (!isAndroid && 'showOpenFilePicker' in window) {
   );
 }
 
+if (isNativeAndroid) {
+  onEvent($('#files'), 'click', () => {
+    if (!state.loading) loadProgress.set(null, 'Aguardando seleção de fotos…');
+  });
+  onEvent($('#files'), 'cancel', () => {
+    if (!state.loading) loadProgress.hide();
+  });
+}
 onEvent($('#files'), 'change', e => {
-  addFiles([...(e.target.files || [])], new Map(), { source: 'files' });
+  if (isNativeAndroid && !e.target.files?.length) {
+    if (!state.loading) loadProgress.hide();
+    return;
+  }
+  const task = addFiles([...(e.target.files || [])], new Map(), { source: 'files' });
+  if (isNativeAndroid) task.catch(error => {
+    loadProgress.hide();
+    toast('Erro ao importar fotos: ' + error.message, 'error');
+  });
   e.target.value = '';
 });
 onEvent($('#zipFiles'), 'change', async e => {
@@ -2863,20 +2903,27 @@ onEvent(document, 'click', async e => {
     return;
   }
   try {
+    if (state.loading) return;
+    await showImportPreparation('Aguardando fotos da galeria…');
     let nativePermissionChecked = false;
     const nativeEntries = await pickNativeAndroidMedia(async rows => {
+      await showImportPreparation('Preparando ' + plural(rows.length, 'foto', 'fotos') + ' da galeria…');
       const hasJpeg = rows.some(row => /\.jpe?g$/i.test(row?.name || '') || /^image\/jpeg$/i.test(row?.mimeType || ''));
       if (hasJpeg) {
         await requestAndroidGpsPermission();
         nativePermissionChecked = true;
       }
+    }, (index, total) => {
+      loadProgress.set(0.5 * index / total, `Lendo foto ${index + 1} de ${total} da galeria…`);
     });
+    if (!nativeEntries?.length) loadProgress.hide();
     if (nativeEntries === null) {
       $('#galeria')?.click();
       return;
     }
-    if (nativeEntries.length) await addFiles(nativeEntries, new Map(), { source: 'gallery', mediaLocationPermissionChecked: nativePermissionChecked });
+    if (nativeEntries.length) await addFiles(nativeEntries, new Map(), { source: 'gallery', preloaded: true, mediaLocationPermissionChecked: nativePermissionChecked });
   } catch (error) {
+    loadProgress.hide();
     console.error('[PhotoKairos][Galeria nativa] Falha ao selecionar/importar mídia:', error);
     toast(`Não foi possível importar as fotos selecionadas: ${error?.message || error}`, 'error');
   }
@@ -2975,11 +3022,15 @@ async function importSafDirectory() {
   if (!bridge?.pickDirectory || !bridge?.listFiles || (!bridge?.beginReadFile && !bridge?.readFileBase64)) {
     throw new Error('O seletor de pastas SAF não está disponível nesta versão do APK.');
   }
+  if (state.loading) return;
+  await showImportPreparation('Aguardando seleção da pasta…');
   const picked = await bridge.pickDirectory();
-  if (!picked?.uri) return;
+  if (!picked?.uri) { loadProgress.hide(); return; }
+  await showImportPreparation('Procurando fotos na pasta…');
   const listing = await bridge.listFiles({ treeUri: picked.uri, recursive: false });
   const files = listing?.files || [];
   if (!files.length) {
+    loadProgress.hide();
     toast('Nenhuma foto compatível encontrada diretamente nesta pasta.', 'error');
     return;
   }
@@ -3000,7 +3051,7 @@ async function importSafDirectory() {
         break;
       }
       const source = files[i];
-      loadProgress.set(i / files.length, `Lendo ${i + 1} de ${files.length} · ${source.name}`);
+      loadProgress.set(0.5 * i / files.length, `Lendo ${i + 1} de ${files.length} · ${source.name}`);
       const file = await readSafFile(source.uri, {
         name: source.name,
         type: source.mimeType || 'application/octet-stream',
@@ -3034,7 +3085,8 @@ async function importSafDirectory() {
     toast('Leitura da pasta cancelada.', 'info');
     return;
   }
-  if (entries.length) await addFiles(entries, new Map(), { source: 'folder', mediaLocationPermissionChecked: files.some(file => /\.jpe?g$/i.test(file.name || '')) });
+  if (!entries.length) loadProgress.hide();
+  if (entries.length) await addFiles(entries, new Map(), { source: 'folder', preloaded: true, mediaLocationPermissionChecked: files.some(file => /\.jpe?g$/i.test(file.name || '')) });
 }
 
 $$('.js-pick-folder').forEach(button => {
@@ -3049,6 +3101,7 @@ $$('.js-pick-folder').forEach(button => {
         $('#folderFiles')?.click();
       }
     } catch (err) {
+      if (isNativeAndroid) loadProgress.hide();
       if (err.name !== 'AbortError') toast(`Não foi possível importar a pasta: ${err.message}`, 'error');
     }
   };

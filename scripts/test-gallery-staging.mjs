@@ -72,3 +72,20 @@ assert.deepEqual(new Uint8Array(await entries[0].file.arrayBuffer()), original, 
 assert.deepEqual(calls, ['pick', 'stage', 'open-temp', 'finish-read', 'delete-temp']);
 
 console.log('OK: Photo Picker do sistema, seleção múltipla, cópia temporária, leitura integral validada, URI original preservada e limpeza do temporário.');
+
+// O progresso deve começar antes de ler o primeiro arquivo, inclusive com URIs somente leitura.
+const row = (await bridge.pickMedia()).files[0];
+bridge.pickMedia = async () => ({files:Array.from({length:32}, () => ({...row,canWrite:false}))});
+calls.length = 0;
+const progress = [];
+const batch = await pickNativeAndroidMedia(null, (index,total) => {
+  assert.equal(calls.filter(x => x === 'stage').length,index);
+  assert.equal(total,32);
+  progress.push(index);
+});
+assert.equal(batch.length,32);
+assert.deepEqual(progress,Array.from({length:32},(_,i)=>i));
+assert.equal(calls.filter(x => x === 'delete-temp').length,32);
+bridge.pickMedia = async () => ({cancelled:true});
+assert.deepEqual(await pickNativeAndroidMedia(null, () => assert.fail('Leitura após cancelar')),[]);
+console.log('OK: progresso antes da leitura das 32 fotos, limpeza e cancelamento.');
