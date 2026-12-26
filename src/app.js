@@ -4511,6 +4511,7 @@ async function exportReplace(results, maxCount = null, quota = null) {
 
 let preparingExport = false;
 async function startExport() {
+  if (account.playing) return;
   if (preparingExport || state.exporting) return;
   preparingExport = true;
   try { await runExport(); }
@@ -4565,6 +4566,10 @@ async function runExport() {
       return;
     }
     if (quota.remaining === 0) {
+      if (account.canEarn) {
+        if (await account.earn('Saldo diário esgotado')) await refreshReviewQuota(pendingCount);
+        return;
+      }
       await confirmDialog({ title: 'Saldo diário esgotado',
         informational: true,
         text: 'Não há créditos disponíveis agora. A cota diária é renovada à meia-noite, no horário de Brasília.',
@@ -4694,6 +4699,18 @@ function appendIncomplete(card, rows, title, message, allowRetry = false) {
     retry.className = 'btn primary';
     retry.textContent = 'Processar fotos pendentes';
     retry.onclick = resumePending;
+    if (account.canEarn) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'btn secondary';
+      add.textContent = 'Adicionar créditos';
+      add.onclick = async () => {
+        add.disabled = retry.disabled = true;
+        try { await account.earn(); }
+        finally { add.disabled = retry.disabled = false; }
+      };
+      section.append(add);
+    }
     section.append(retry);
   }
   const details = document.createElement('details');
@@ -5074,5 +5091,6 @@ window.__appReady = true;
 setTimeout(() => offerPendingOriginalRecovery(), 0);
 const account = mountAccount({
   android: isNativeAndroidApp(),
+  confirmDialog, toast,
   free: isFreeEdition()
 });

@@ -1,8 +1,9 @@
+import { accountStore } from './environment.js';
 // Uma única transação guarda ou remove a sessão. A chave não é exportável.
 // A cifragem em repouso não isola scripts que executam na mesma origem.
 async function transact(action) {
   const db = await new Promise((resolve, reject) => {
-    const open = indexedDB.open('photokairos-account', 1);
+    const open = indexedDB.open(accountStore, 1);
     open.onupgradeneeded = () => open.result.createObjectStore('sessions');
     open.onsuccess = () => resolve(open.result);
     open.onerror = open.onblocked = () => reject(new Error('Armazenamento indisponível'));

@@ -1,4 +1,5 @@
-const API = 'https://photokairos-api.appsbyfors4k3r.workers.dev';
+import { demo } from './environment.js';
+const API = demo ? 'https://photokairos-demo.appsbyfors4k3r.workers.dev' : 'https://photokairos-api.appsbyfors4k3r.workers.dev';
 
 async function request(path, options) {
   const controller = new AbortController();
@@ -48,4 +49,18 @@ export async function usage(session, action, operationId) {
     throw new Error('Confirmação inválida');
   }
   return response;
+}
+
+export async function claimDemo(session, operationId, quotaDate) {
+  if (!demo) throw new Error('Demonstração desativada');
+  const send = () => request('/api/demo/reward', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + session.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ operationId, quotaDate })
+  });
+  const receipt = await send().catch(error => {
+    if (error.status && error.status < 500) throw error;
+    return send();
+  });
+  if (receipt.demo !== true || receipt.operationId !== operationId || receipt.bonus !== 10)
+    throw new Error('Recibo de demonstração inválido');
 }

@@ -126,6 +126,8 @@ async function handleGoogleLogin(request, env) {
   try { identity = await verifyGoogleIdToken(body.idToken, env); }
   catch (error) { return json({ error: 'google-auth-failed', message: error.message }, 401); }
 
+  if (env.demoOnly && (!env.DEMO_EMAIL || identity.email !== env.DEMO_EMAIL.trim().toLowerCase()))
+    return json({ error: 'demo-forbidden' }, 403);
   const adminEmails = String(env.PRO_ADMIN_EMAILS || '').split(',').map(v => v.trim().toLowerCase()).filter(Boolean);
   const initialEdition = adminEmails.includes(identity.email) ? 'pro' : 'free';
   await env.DB.prepare(`INSERT INTO users (id, google_sub, email, display_name, edition, created_at, updated_at)
@@ -210,7 +212,7 @@ async function handleConsume(userId, request, env, action) {
   return json({ error: 'operation-id-conflict' }, 409);
 }
 
-async function route(request, env) {
+async function route(request, env, demo) {
   const url = new URL(request.url);
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(request, env) });
   if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true, service: 'photokairos-api' });
@@ -221,25 +223,30 @@ async function route(request, env) {
   const userId = await authenticate(request, env);
   if (!userId) return json({ error: 'unauthorized' }, 401);
   if (url.pathname === '/api/status' && request.method === 'GET') return handleStatus(userId, env);
+  if (demo && url.pathname === '/api/demo/reward' && request.method === 'POST')
+    return demo(request, env, userId, saoPauloDate());
   const usage = url.pathname.match(/^\/api\/(consume|reserve|commit|cancel)$/);
   if (usage && request.method === 'POST') return handleConsume(userId, request, env, usage[1]);
   return json({ error: 'not-found' }, 404);
 }
 
-export default {
-  async fetch(request, env) {
-    const headers = corsHeaders(request, env);
-    const origin = request.headers.get('origin');
-    const allowed = String(env.CORS_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean);
-    if (origin && !allowed.includes('*') && !allowed.includes(origin)) return json({ error: 'origin-not-allowed' }, 403);
-    try {
-      const response = await route(request, env);
-      const merged = new Headers(response.headers);
-      for (const [key, value] of Object.entries(headers)) merged.set(key, value);
-      return new Response(response.body, { status: response.status, statusText: response.statusText, headers: merged });
-    } catch (error) {
-      console.error('[PhotoKairos API]', error);
-      return json({ error: 'internal-error' }, 500, headers);
+export function createWorker(demo = null) {
+  return {
+    async fetch(request, env) {
+      const headers = corsHeaders(request, env);
+      const origin = request.headers.get('origin');
+      const allowed = String(env.CORS_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean);
+      if (origin && !allowed.includes('*') && !allowed.includes(origin)) return json({ error: 'origin-not-allowed' }, 403);
+      try {
+        const response = await route(request, env, demo);
+        const merged = new Headers(response.headers);
+        for (const [key, value] of Object.entries(headers)) merged.set(key, value);
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers: merged });
+      } catch (error) {
+        console.error('[PhotoKairos API]', error);
+        return json({ error: 'internal-error' }, 500, headers);
+      }
     }
-  }
-};
+  };
+}
+export default createWorker();

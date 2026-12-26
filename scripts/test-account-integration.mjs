@@ -122,6 +122,30 @@ try {
   assert.equal((await getStatus(await exchange(fixture('local-web')))).unlimited, true);
   await assert.rejects(exchange(fixture('unknown')), {status: 401});
   console.log('OK: sessão, saldo, identidade única e licença em SQLite local.');
+  const {default: sandbox} = await import('../worker/src/demo.js');
+  const demoEnv = {...env, DB: undefined, DEMO_DB:env.DB, DEMO_EMAIL:'demo@example.invalid',
+    DEMO_SESSION_SECRET:randomBytes(32).toString('hex')};
+  const call = (path,body,token,config=demoEnv,app=sandbox) => app.fetch(new Request('https://example.invalid/api/'+path,{
+    method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(body)
+  }),config);
+  const login = {idToken:fixture('local-free')};
+  assert.equal((await call('auth/google',login,null,{...demoEnv,DEMO_EMAIL:'other@example.invalid'})).status,403);
+  const token = (await (await call('auth/google',login)).json()).sessionToken;
+  const bonus = {operationId:crypto.randomUUID(),quotaDate:status.quotaDate,amount:999};
+  const grant = (body=bonus) => call('demo/reward',body,token);
+  assert.equal((await call('demo/reward',bonus,session.token)).status,401);
+  assert.equal((await call('demo/reward',bonus,session.token,env,worker)).status,404);
+  assert.equal((await grant()).status,403);
+  db.exec("UPDATE users SET edition='free'");
+  assert.equal((await grant({...bonus,quotaDate:'2020-01-01'})).status,409);
+  assert.equal((await grant({...bonus,operationId:'bad'})).status,400);
+  const before = await getStatus(other);
+  for (const response of await Promise.all([grant(),grant()])) assert.equal((await response.json()).bonus,10);
+  assert.equal((await getStatus(other)).remainingPhotos,before.remainingPhotos+10);
+  assert.equal((await grant({...bonus,operationId:crypto.randomUUID()})).status,200);
+  assert.equal((await getStatus(other)).rewardCount,before.rewardCount+2);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM reward_events WHERE source='demo'").get().n,2);
+  console.log('OK: isolamento das sessões, conta autorizada, data, plano, repetição e bônus fixo.');
 } finally {
   globalThis.fetch = original;
   db.close();

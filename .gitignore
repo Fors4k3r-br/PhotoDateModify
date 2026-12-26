@@ -11,3 +11,5 @@ worker/wrangler.toml
 **/.env*
 *.keystore
 *.jks
+
+worker/wrangler.demo.toml

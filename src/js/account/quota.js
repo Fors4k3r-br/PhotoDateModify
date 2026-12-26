@@ -1,6 +1,7 @@
+import { demo } from './environment.js';
 import { getStatus, usage } from './api.js';
 
-const prefix = 'photokairos.usage.';
+const prefix = demo ? 'photokairos.demo.usage.' : 'photokairos.usage.';
 const keyFor = accountId => prefix + accountId;
 
 async function send(session, action, id) {

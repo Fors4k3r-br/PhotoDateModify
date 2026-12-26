@@ -1,5 +1,7 @@
+import { accountStore, demo } from './environment.js';
 import { exportQuota, syncQuota } from './quota.js';
-import { exchange, getStatus } from './api.js';
+import { showFreeRewardedAd, hasRequiredPrivacyOptions, showAdMobPrivacyOptions } from '../platform/admobFree.js';
+import { exchange, getStatus, claimDemo } from './api.js';
 import { saveSession, readSession, clearSession } from './storage.js';
 import { showGoogleButton, signInAndroid, signOutAndroid } from './google.js';
 
@@ -26,20 +28,72 @@ function showBalance(node, result) {
   node.append(details);
 }
 
-export function mountAccount({ android, free }) {
+export function mountAccount({ android, free, confirmDialog, toast }) {
   const el = id => document.getElementById(id);
   const login = el('accountLogin'), logout = el('accountLogout'), refresh = el('accountRefresh');
   const button = el('googleButton'), profile = el('accountProfile'), balance = el('accountBalance');
   const message = el('accountMessage'), mode = el('accountMode');
   if (!android) login.textContent = 'Conectar conta Google';
-  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('photokairos-account') : null;
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(accountStore) : null;
   let session = null, busy = false, transient = false, generation = 0, timer, lastSync = 0;
 
+  const enabled = demo && android && free;
+  const add = el('addCredits'), privacy = el('adPrivacy');
+  el('demoLabel').hidden = !enabled;
+  let eligible = false, playing = false;
+  privacy.onclick = async () => {
+    try { await showAdMobPrivacyOptions(); }
+    catch { toast('Não foi possível abrir as opções de privacidade.', 'error'); }
+    render();
+  };
+  add.onclick = () => earn();
+  async function earn(title = 'Adicionar créditos') {
+    if (!enabled || playing || !session) return false;
+    playing = true;
+    const current = session;
+    const valid = () => current === session && current.expires > Date.now();
+    render();
+    try {
+      const status = await syncQuota(current);
+      if (!valid() || status.unlimited) {
+        await sync();
+        return false;
+      }
+      const accepted = await confirmDialog({ title, okLabel:'Assistir ao vídeo',
+        text:'Conclua um anúncio de teste para ganhar 10 fotos no saldo de demonstração. Os créditos expiram à meia-noite de Brasília.' });
+      if (!accepted || !valid()) return false;
+      const id = crypto.randomUUID();
+      const result = await showFreeRewardedAd();
+      if (!valid()) return false;
+      if (!result.rewarded) {
+        toast(result.diagnostic?.stage === 'reward-validation' ? 'Vídeo encerrado sem recompensa.' :
+          'Anúncio indisponível. Verifique a conexão e tente novamente.', 'warn');
+        return false;
+      }
+      await claimDemo(current, id, status.quotaDate);
+      if (!valid()) return false;
+      await sync();
+      if (!valid()) return false;
+      toast('10 créditos adicionados ao saldo de teste.', 'success', 2600);
+      return true;
+    } catch {
+      if (valid()) toast('Confira o saldo em Minha conta. Não foi possível confirmar os créditos.', 'warn');
+      return false;
+    } finally {
+      playing = false;
+      render();
+    }
+  }
+
   function render(note = '') {
+    if (!session) eligible = false;
+    add.hidden = !enabled || !session || !eligible;
+    add.disabled = logout.disabled = privacy.disabled = playing;
+    privacy.hidden = !enabled || !hasRequiredPrivacyOptions();
     profile.textContent = session ? [session.name, session.email].filter(Boolean).join(' · ') : 'Entre para consultar sua licença e seus créditos em outros dispositivos.';
     message.textContent = [note, transient && session ? 'Sessão temporária. Ao fechar ou recarregar, entre novamente.' : ''].filter(Boolean).join(' ');
     login.hidden = !!session;
-    login.disabled = refresh.disabled = busy;
+    login.disabled = refresh.disabled = busy || playing;
     logout.hidden = refresh.hidden = !session;
     button.hidden = !!session || busy || !button.childElementCount;
     if (!session) balance.textContent = '';
@@ -94,6 +148,7 @@ export function mountAccount({ android, free }) {
       const result = await (android && free ? syncQuota(session) : getStatus(session));
       if (run !== generation) return;
       lastSync = Date.now();
+      eligible = !result.unlimited;
       showBalance(balance, result);
       busy = false;
       render();
@@ -185,7 +240,9 @@ export function mountAccount({ android, free }) {
   }).observe(el('homeSection'), { attributes: true, attributeFilter: ['hidden'] });
   const ready = restore();
   return {
-    sync,
+    sync, earn,
+    get canEarn() { return enabled && !!session && eligible; },
+    get playing() { return playing; },
     async preview() {
       await ready;
       const current = session;
@@ -201,6 +258,7 @@ export function mountAccount({ android, free }) {
       try {
         const status = await syncQuota(current);
         if (run !== generation) throw new Error();
+        eligible = !status.unlimited;
         return exportQuota(current, status, () => run === generation && session === current);
       } catch (error) {
         if (error.status === 401 && run === generation) {

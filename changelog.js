@@ -1,7 +1,15 @@
-export const APP_VERSION = '0.7.5';
-export const APP_BUILD = 105;
+export const APP_VERSION = '0.7.6';
+export const APP_BUILD = 106;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.6', build: 106, date: '2026-12-26',
+    changes: [
+      'APK Free de demonstração com anúncios de teste e bônus de 10 fotos no saldo de testes.',
+      'É possível adicionar créditos na tela inicial, com saldo esgotado e ao retomar fotos pendentes.',
+      'Sessões e dados de demonstração separados da produção. A recompensa real continua desativada.'
+    ]
+  },
   {
     version: '0.7.5',
     build: 105,

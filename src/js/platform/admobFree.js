@@ -1,3 +1,4 @@
+import { playVideo } from './rewardVideo.js';
 // Controle da cota Free e integração Rewarded do AdMob.
 // O plugin nativo é incluído somente no build Android Free; os demais builds
 // usam um adaptador inerte configurado pelo Vite.
@@ -236,11 +237,9 @@ export async function showFreeRewardedAd() {
       isTesting: adId === DEFAULT_TEST_REWARDED_UNIT_ID
     });
 
-    // O plugin resolve esta Promise somente quando a recompensa é concedida.
-    // Fechamento sem recompensa e falhas rejeitam a Promise.
     stage = 'show';
     console.info('[PhotoKairos][AdMob] Anúncio carregado; solicitando exibição.', { stage });
-    const reward = await AdMob.showRewardVideoAd();
+    const reward = await playVideo(AdMob);
     const rewarded = isValidReward(reward);
     console.info('[PhotoKairos][AdMob] Resultado da exibição:', {
       rewarded,
