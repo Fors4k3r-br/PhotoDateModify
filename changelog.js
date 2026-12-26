@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.7.4';
-export const APP_BUILD = 104;
+export const APP_VERSION = '0.7.5';
+export const APP_BUILD = 105;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.5',
+    build: 105,
+    date: '2026-12-26',
+    changes: [
+      'As cópias no APK Free, APK Pro e Desktop agora usam o nome mostrado na Revisão, incluindo o sufixo _datada ou a máscara escolhida.',
+      'A retomada das fotos pendentes usa os nomes planejados para o lote completo. O CSV registra o nome retornado pela gravação.'
+    ]
+  },
   {
     version: '0.7.4',
     build: 104,

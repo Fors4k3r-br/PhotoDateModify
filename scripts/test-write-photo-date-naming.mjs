@@ -58,9 +58,72 @@ assert.equal(named.date, '2026:12:24 10:30:45');
 assert.deepEqual(jpegScanData(new Uint8Array(await named.file.arrayBuffer())), jpegScanData(bytes));
 assert.equal(verifyAllThreeExifFields((await readJpegDates(named.file)).tags, '2026:12:24 10:30:45'), true);
 
-// Sem outputName (APK/desktop), o nome original é preservado.
+// Na substituição sem outputName, o nome original é preservado.
 const unchanged = await writePhotoDate(source, date, () => {});
 assert.equal(unchanged.file.name, '20261206_171204.jpg');
 assert.equal(unchanged.outputName, '20261206_171204.jpg');
 
 console.log('OK: writePhotoDate aplica a máscara do usuário no mesmo instante da gravação da data.');
+
+// Executa as funções da aplicação com JPEG real e destinos simulados.
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { planNames, DEFAULT_SETTINGS } from '../src/js/naming.js';
+import { Platform } from '../src/js/platform/platformContext.js';
+import { toCsv } from '../src/js/utils.js';
+
+const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+const extract = name => {
+  const start = app.indexOf('function ' + name + '(');
+  assert.ok(start > 0);
+  return app.slice(start, app.indexOf('\n}', start) + 2);
+};
+const items = ['171204','171210','171211','171227','171242'].map(time => ({
+  file: new File([bytes], '20261206_' + time + '.jpg', {type: 'image/jpeg'})
+}));
+const entries = items.map(({file}) => ({fileName:file.name, date}));
+const outputs = planNames(entries, DEFAULT_SETTINGS);
+const list = [], written = [];
+let csv;
+const bridge = {
+  beginCopyToTree() {},
+  async saveCsv({content}) { csv = content; return {saved:true}; }
+};
+const context = {
+  Platform, PLATFORM_ID: Platform.ANDROID_APK, File, writePhotoDate,
+  resolveReadableSourceFile: async item => item.file,
+  getPreserveLastModified: () => false, recordZipSaveGpsCheckpoint: async () => {},
+  destinationHandle: {kind:'saf-tree',uri:'folder'}, ensureWritablePermission: async () => true,
+  getSafBridge: () => bridge,
+  writeSafCopyToTree: async (uri, folder, name, mime, file) => {
+    assert.equal(file.name, name);
+    written.push(name);
+    return {ok:true, uri:'dest', displayName:name};
+  },
+  readUpdatedFileFromTarget: async ({file}) => file,
+  matchesFileBytes: async (a,b) => a === b,
+  readPhotoMetadata: async file => ({date:(await readJpegDates(file)).tags}),
+  confirmsDate: tags => verifyAllThreeExifFields(tags, '2026:12:24 10:30:45'),
+  state:{results:{list}}, isNativeAndroid:true, toCsv, timestampForFile: () => 'test',
+  outcomeLabel: () => 'Salva', outcome: () => 'completed', toast() {},
+  document:{createElement: () => ({click() {}})}, URL:{createObjectURL: () => 'blob:test'}, setTimeout() {}
+};
+const functions = extract('copyOutputNameForWrite') + '\n' +
+  ['saveCopyToDirectory','downloadCopy','downloadReport'].map(name => 'async ' + extract(name)).join('\n');
+const api = runInNewContext(functions + '\n({saveCopyToDirectory, downloadCopy, downloadReport})', context);
+for (const batch of [[0,1,2],[3,4]]) {
+  for (const i of batch) {
+    const result = await api.saveCopyToDirectory(items[i], date, outputs[i], () => {});
+    list.push({name:items[i].file.name, savedAs:result.savedAs});
+  }
+}
+assert.deepEqual(written, entries.map(e => e.fileName.replace('.jpg','_datada.jpg')));
+await api.downloadReport();
+written.forEach((name,i) => assert.ok(csv.includes('"' + entries[i].fileName + '";"' + name + '"')));
+const numbered = planNames(entries, {...DEFAULT_SETTINGS, pattern:'Foto_{n}'});
+for (const platform of [Platform.DESKTOP_PWA, Platform.ANDROID_PWA]) {
+  context.PLATFORM_ID = platform;
+  const result = await api.downloadCopy(items[4], date, numbered[4], () => {});
+  assert.equal(result.savedAs, 'Foto_005.jpg');
+}
+console.log('OK: nomes das cópias SAF em duas etapas, CSV e sequência nos downloads.');

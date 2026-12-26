@@ -3924,11 +3924,10 @@ async function getGpsReferenceSnapshot(file) {
   }
 }
 
-// No PWA Android, a máscara definida pelo usuário é aplicada ao arquivo já na
-// gravação da data, para que o nome planejado na prévia seja o nome salvo.
-// APK/desktop mantêm o comportamento anterior (nome derivado da origem).
+// Usa o nome planejado na Revisão para todas as cópias, inclusive na retomada.
 function copyOutputNameForWrite(output) {
-  return PLATFORM_ID === Platform.ANDROID_PWA ? (output?.name || null) : null;
+  if (!output?.name) throw new Error('Nome de destino ausente. Revise a configuração dos nomes.');
+  return output.name;
 }
 
 async function saveCopyToDirectory(item, date, output, onStage) {
