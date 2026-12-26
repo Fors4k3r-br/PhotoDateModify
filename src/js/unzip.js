@@ -43,12 +43,13 @@ function safeZipPath(path) {
 }
 
 /** Extracts supported image files from a ZIP without recompressing or rewriting their bytes. */
-export async function extractPhotoFilesFromZip(file, { onProgress } = {}) {
+export async function extractPhotoFilesFromZip(file, { onProgress, onScan, beforeExtract } = {}) {
   if (!file || !/\.zip$/i.test(file.name || '') && file.type !== 'application/zip' && file.type !== 'application/x-zip-compressed') {
     throw new Error('Selecione um arquivo ZIP válido.');
   }
   if (file.size > MAX_ZIP_SIZE) throw new Error('O arquivo ZIP excede o limite de 256 MB.');
   const buffer = await file.arrayBuffer();
+  if (onScan) await onScan();
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   const eocd = findEndOfCentralDirectory(view);
@@ -110,6 +111,7 @@ export async function extractPhotoFilesFromZip(file, { onProgress } = {}) {
   const result = [];
   let completed = 0;
   for (const entry of imageEntries) {
+    if (beforeExtract) await beforeExtract(completed, imageEntries.length);
     const compressed = bytes.subarray(entry.dataStart, entry.dataEnd);
     const content = entry.method === 0 ? compressed.slice() : await inflateRaw(compressed);
     if (content.byteLength !== entry.uncompressedSize) throw new Error(`Tamanho incorreto após extrair ${entry.path}.`);

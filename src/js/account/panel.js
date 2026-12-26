@@ -1,6 +1,7 @@
 import { accountStore, demo } from './environment.js';
 import { exportQuota, syncQuota } from './quota.js';
-import { showFreeRewardedAd, hasRequiredPrivacyOptions, showAdMobPrivacyOptions } from '../platform/admobFree.js';
+import { rewardSequence } from './rewardSequence.js';
+import { showFreeRewardedAd, FREE_REWARD_BONUS_PHOTOS, hasRequiredPrivacyOptions, showAdMobPrivacyOptions } from '../platform/admobFree.js';
 import { exchange, getStatus, claimDemo } from './api.js';
 import { saveSession, readSession, clearSession } from './storage.js';
 import { showGoogleButton, signInAndroid, signOutAndroid } from './google.js';
@@ -47,35 +48,28 @@ export function mountAccount({ android, free, confirmDialog, toast }) {
     render();
   };
   add.onclick = () => earn();
-  async function earn(title = 'Adicionar créditos') {
+  async function earn({ count = 0, pending = false } = {}) {
     if (!enabled || playing || !session) return false;
     playing = true;
     const current = session;
     const valid = () => current === session && current.expires > Date.now();
     render();
     try {
-      const status = await syncQuota(current);
-      if (!valid() || status.unlimited) {
-        await sync();
-        return false;
-      }
-      const accepted = await confirmDialog({ title, okLabel:'Assistir ao vídeo',
-        text:'Conclua um anúncio de teste para ganhar 10 fotos no saldo de demonstração. Os créditos expiram à meia-noite de Brasília.' });
-      if (!accepted || !valid()) return false;
-      const id = crypto.randomUUID();
-      const result = await showFreeRewardedAd();
-      if (!valid()) return false;
-      if (!result.rewarded) {
-        toast(result.diagnostic?.stage === 'reward-validation' ? 'Vídeo encerrado sem recompensa.' :
-          'Anúncio indisponível. Verifique a conexão e tente novamente.', 'warn');
-        return false;
-      }
-      await claimDemo(current, id, status.quotaDate);
-      if (!valid()) return false;
-      await sync();
-      if (!valid()) return false;
-      toast('10 créditos adicionados ao saldo de teste.', 'success', 2600);
-      return true;
+      return await rewardSequence({
+        count, pending, bonus: FREE_REWARD_BONUS_PHOTOS, valid,
+        ask: options => confirmDialog({ ...options, reward: true }),
+        watch: showFreeRewardedAd, notify: toast,
+        claim: (id, date) => claimDemo(current, id, date),
+        status: async () => {
+          const result = await syncQuota(current);
+          if (valid()) {
+            eligible = !result.unlimited;
+            lastSync = Date.now();
+            showBalance(balance, result);
+          }
+          return result;
+        }
+      });
     } catch {
       if (valid()) toast('Confira o saldo em Minha conta. Não foi possível confirmar os créditos.', 'warn');
       return false;
@@ -139,7 +133,7 @@ export function mountAccount({ android, free, confirmDialog, toast }) {
   }
 
   async function sync() {
-    if (!session || busy) return;
+    if (!session || busy || playing) return;
     const run = generation;
     busy = true;
     balance.textContent = '';
@@ -248,6 +242,7 @@ export function mountAccount({ android, free, confirmDialog, toast }) {
       const current = session;
       if (!current) return null;
       const result = await getStatus(current);
+      if (current === session) eligible = !result.unlimited;
       return current === session ? result : null;
     },
     async authorize() {

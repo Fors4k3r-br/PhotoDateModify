@@ -14,7 +14,16 @@ try {
     execFileSync('zip', ['-q', option, '-j', join(dir, name), join(dir, 'Foto_original.jpg'), join(dir, 'ignore.txt')]);
     const zipBytes = readFileSync(join(dir, name));
     const zip = new File([zipBytes], name, { type: 'application/zip' });
-    const extracted = await extractPhotoFilesFromZip(zip);
+    const events = [];
+    const extracted = await extractPhotoFilesFromZip(zip, {
+      onScan: () => events.push('scan'),
+      beforeExtract: (index,total) => events.push(['start',index,total]),
+      onProgress: (done,total) => events.push(['done',done,total])
+    });
+    assert.deepEqual(events, ['scan',['start',0,1],['done',1,1]]);
+    await assert.rejects(extractPhotoFilesFromZip(zip, {
+      beforeExtract: () => { throw new DOMException('Cancelado', 'AbortError'); }
+    }), {name:'AbortError'});
     assert.equal(extracted.length, 1);
     assert.equal(extracted[0].file.name, 'Foto_original.jpg');
     assert.deepEqual(Buffer.from(await extracted[0].file.arrayBuffer()), original);

@@ -1,7 +1,15 @@
-export const APP_VERSION = '0.7.7';
-export const APP_BUILD = 107;
+export const APP_VERSION = '0.7.8';
+export const APP_BUILD = 108;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.8', build: 108, date: '2026-12-26',
+    changes: [
+      'O APK Free de demonstração calcula os anúncios necessários na Revisão e nas pendências. Você escolhe se quer assistir ao próximo e quando processar o lote.',
+      'Os botões de créditos e retomada têm o mesmo tamanho e espaçamento uniforme.',
+      'O PWA e o Desktop mostram o progresso desde a preparação das fotos, incluindo a leitura e a extração do ZIP.'
+    ]
+  },
   {
     version: '0.7.7', build: 107, date: '2026-12-26',
     changes: [

@@ -219,7 +219,7 @@ onEvent(document, 'click', e => {
 
 let activeConfirmResolver = null;
 
-function confirmDialog({ title, text, okLabel, informational = false }) {
+function confirmDialog({ title, text, okLabel, informational = false, reward = false, cancelLabel = "Cancelar" }) {
   return new Promise(resolve => {
     const dialog = $('#confirmDialog');
     if (!dialog || typeof dialog.showModal !== 'function') {
@@ -240,11 +240,14 @@ function confirmDialog({ title, text, okLabel, informational = false }) {
     const okEl = $('#confirmOk');
     if (titleEl) titleEl.textContent = title;
     if (textEl) textEl.textContent = text;
-    dialog.querySelector('[value="cancel"]').hidden = informational;
+    const cancel = dialog.querySelector('[value="cancel"]');
+    cancel.hidden = informational;
+    cancel.textContent = cancelLabel;
+    dialog.classList.toggle('reward-dialog', reward);
     if (okEl) {
       okEl.textContent = okLabel;
-      okEl.classList.toggle('danger', !informational);
-      okEl.classList.toggle('primary', informational);
+      okEl.classList.toggle('danger', !informational && !reward);
+      okEl.classList.toggle('primary', informational || reward);
     }
     dialog.returnValue = 'cancel';
     activeConfirmResolver = accepted => {
@@ -531,7 +534,7 @@ $$('.stepper button[data-step]').forEach(button => {
 const backBtn = $('#backBtn');
 if (backBtn) {
   backBtn.onclick = () => {
-    if (preparingExport || state.exporting) return;
+    if (preparingExport || state.exporting || account.playing) return;
     lastExitBackAt = 0;
     if (state.step === 4 && state.results) {
       const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
@@ -551,7 +554,7 @@ if (backBtn) {
 const nextBtn = $('#nextBtn');
 if (nextBtn) {
   nextBtn.onclick = async () => {
-    if (preparingExport || state.exporting) return;
+    if (preparingExport || state.exporting || account.playing) return;
     switch (state.step) {
       case 1:
         if (state.loading) return toast('Aguarde o carregamento das fotos terminar.', 'warning');
@@ -644,6 +647,9 @@ function installBackNavigation() {
     const appPlugin = window.Capacitor?.Plugins?.App;
     if (typeof appPlugin?.addListener === 'function') {
       Promise.resolve(appPlugin.addListener('backButton', () => {
+        const rewardDialog = document.querySelector('#confirmDialog.reward-dialog[open]');
+        if (rewardDialog) return rewardDialog.close('cancel');
+        if (account.playing) return;
         handleBackNavigation({ nativeExit: true });
       })).then(listener => {
         window.__photoKairosBackButtonListener = listener;
@@ -2380,6 +2386,10 @@ async function retrySingleGalleryCopy(itemId) {
 // O limite evita esperar indefinidamente se o seletor ainda cobrir o app.
 function showImportPreparation(text) {
   loadProgress.set(null, text);
+  return paintProgress();
+}
+
+function paintProgress() {
   return new Promise(resolve => {
     const timer = setTimeout(resolve, 100);
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -2397,7 +2407,10 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     return;
   }
 
-  const progress = fraction => preloaded ? 0.5 + 0.5 * fraction : fraction;
+  const initial = source === 'zip' ? 0.3 : preloaded ? 0.5 : 0;
+  const progress = fraction => initial + (1 - initial) * fraction;
+  // Não aguardar um frame antes da captura de arquivos do navegador.
+  if (!isNativeAndroid && source !== 'zip') loadProgress.set(null, 'Preparando fotos…');
   if (isNativeAndroid && source === 'files' && entries.length) {
     await showImportPreparation('Preparando ' + plural(entries.length, 'foto', 'fotos') + '…');
   }
@@ -2439,7 +2452,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   }
 
   if (!candidateItems.length) {
-    if (isNativeAndroid) loadProgress.hide();
+    loadProgress.hide();
     toast('Nenhuma foto compatível encontrada (JPG, PNG, HEIC, TIFF ou WEBP).', 'error');
     return;
   }
@@ -2544,7 +2557,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           break;
         }
         const item = candidateItems[i];
-        loadProgress.set(progress((i / candidateItems.length) * 0.4), `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
+        loadProgress.set(progress((i / candidateItems.length) * 0.4), `${isNativeAndroid ? 'Salvando cópia temporária' : 'Preparando cópias temporárias'} ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
 
           const stagingPromise = immediateStagingPromises.get(item.id) || stageGalleryFile(
@@ -2640,7 +2653,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         break;
       }
       const item = addedItems[n];
-      loadProgress.set(progress(baseFraction + (n / addedItems.length) * spanFraction), `Carregando ${n + 1} de ${addedItems.length} · ${item.file.name}`);
+      loadProgress.set(progress(baseFraction + (n / addedItems.length) * spanFraction), `${isNativeAndroid ? 'Carregando' : 'Miniaturas e metadados'} ${n + 1} de ${addedItems.length} · ${item.file.name}`);
 
       if (item.copyFailed) {
         continue;
@@ -2823,7 +2836,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     return;
   }
 
-  loadProgress.set(1, `${plural(addedItems.length, 'foto carregada', 'fotos carregadas')}`);
+  loadProgress.set(1, `${isNativeAndroid ? '' : 'Carregamento concluído · '}${plural(addedItems.length, 'foto carregada', 'fotos carregadas')}`);
   loadProgress.hide(1400);
   updateChrome();
   const without = addedItems.filter(x => !x.metadataDate).length;
@@ -2849,12 +2862,15 @@ if (!isAndroid && 'showOpenFilePicker' in window) {
             }
           ]
         });
+        if (state.loading) return;
+        await showImportPreparation('Preparando arquivos…');
         const entries = [];
         for (const handle of handles) {
           entries.push({ file: await handle.getFile(), handle, relativePath: handle.name });
         }
         await addFiles(entries, new Map(), { source: 'files' });
       } catch (err) {
+        if (!state.loading) loadProgress.hide();
         if (err.name !== 'AbortError') toast(`Não foi possível abrir o seletor: ${err.message}`, 'error');
       }
     })
@@ -2875,7 +2891,7 @@ onEvent($('#files'), 'change', e => {
     return;
   }
   const task = addFiles([...(e.target.files || [])], new Map(), { source: 'files' });
-  if (isNativeAndroid) task.catch(error => {
+  task.catch(error => {
     loadProgress.hide();
     toast('Erro ao importar fotos: ' + error.message, 'error');
   });
@@ -2885,11 +2901,53 @@ onEvent($('#zipFiles'), 'change', async e => {
   if (!PLATFORM_POLICY.zipImport) return;
   const zip = e.target.files?.[0];
   e.target.value = '';
-  if (!zip) return;
+  if (!zip || state.loading) return;
+  const generation = importSessionGeneration;
+  const check = () => {
+    if (generation !== importSessionGeneration || loadCancelRequested)
+      throw new DOMException('Importação cancelada', 'AbortError');
+  };
   try {
-    const entries = await extractPhotoFilesFromZip(zip);
+    let entries;
+    state.loading = true;
+    loadCancelRequested = false;
+    cancelLoadBtn.hidden = false;
+    cancelLoadBtn.disabled = false;
+    updateChrome();
+    try {
+      await showImportPreparation('Lendo arquivo ZIP…');
+      check();
+      let lastPaint = 0;
+      entries = await extractPhotoFilesFromZip(zip, {
+        async onScan() {
+          check();
+          await showImportPreparation('Identificando fotos compatíveis…');
+          check();
+        },
+        async beforeExtract(index, total) {
+          check();
+          loadProgress.set(0.3 * index / total, `Extraindo foto ${index + 1} de ${total}…`);
+          if (!index || performance.now() - lastPaint >= 50) {
+            await paintProgress();
+            check();
+            lastPaint = performance.now();
+          }
+        }
+      });
+      check();
+    } finally {
+      if (generation === importSessionGeneration) {
+        state.loading = false;
+        cancelLoadBtn.hidden = true;
+        loadCancelRequested = false;
+        updateChrome();
+      }
+    }
     await addFiles(entries, new Map(), { source: 'zip' });
   } catch (error) {
+    if (generation !== importSessionGeneration) return;
+    loadProgress.hide();
+    if (error.name === 'AbortError') return;
     toast(`Não foi possível importar o ZIP: ${error?.message || error}`, 'error');
   }
 });
@@ -2982,12 +3040,17 @@ onEvent($('#galeria'), 'change', async e => {
   const input = e.target;
   const selectedFiles = [...(input.files || [])];
   try {
+    if (!isNativeAndroid && selectedFiles.length && !state.loading)
+      loadProgress.set(null, 'Preparando fotos da galeria…');
     // Mantém o input e as referências dos arquivos vivos durante a retomada
     // do Chrome e até o staging terminar. Aplica-se somente ao PWA da galeria.
     const browserReturnWaitMs = PLATFORM_POLICY.waitForGalleryBrowserReturn && selectedFiles.length
       ? await waitForPwaGalleryBrowserReturn()
       : null;
     await addFiles(selectedFiles, new Map(), { source: 'gallery', browserReturnWaitMs });
+  } catch (error) {
+    loadProgress.hide();
+    toast('Erro ao importar fotos: ' + error.message, 'error');
   } finally {
     input.value = '';
   }
@@ -2995,6 +3058,7 @@ onEvent($('#galeria'), 'change', async e => {
 onEvent($('#folderFiles'), 'change', e => {
   // O input webkitdirectory entrega também arquivos de subpastas; mantém apenas o nível escolhido.
   const selected = [...(e.target.files || [])];
+  if (selected.length && !state.loading) loadProgress.set(null, 'Identificando fotos da pasta…');
   const files = selected.filter(file => {
     const relative = String(file.webkitRelativePath || file.name || '').replace(/\\/g, '/');
     return relative.split('/').filter(Boolean).length <= 2;
@@ -3002,11 +3066,16 @@ onEvent($('#folderFiles'), 'change', e => {
   if (files.length < selected.length) {
     toast(`${selected.length - files.length} arquivo(s) de subpastas ignorado(s).`, 'info');
   }
-  addFiles(files.map(file => ({ file, relativePath: file.name })), new Map(), { source: 'folder' });
+  addFiles(files.map(file => ({ file, relativePath: file.name })), new Map(), { source: 'folder' }).catch(error => {
+    loadProgress.hide();
+    toast('Erro ao importar a pasta: ' + error.message, 'error');
+  });
   e.target.value = '';
 });
 
 async function importDirectoryHandle(dirHandle) {
+  if (state.loading) return;
+  await showImportPreparation('Procurando fotos na pasta…');
   const files = [];
   // Importa somente arquivos diretamente dentro da pasta selecionada; subdiretórios são ignorados.
   for await (const [name, handle] of dirHandle.entries()) {
@@ -3101,7 +3170,7 @@ $$('.js-pick-folder').forEach(button => {
         $('#folderFiles')?.click();
       }
     } catch (err) {
-      if (isNativeAndroid) loadProgress.hide();
+      if (!state.loading) loadProgress.hide();
       if (err.name !== 'AbortError') toast(`Não foi possível importar a pasta: ${err.message}`, 'error');
     }
   };
@@ -3379,6 +3448,21 @@ async function refreshReviewQuota(count) {
     }
     box.classList.toggle('short', !status.unlimited && status.remainingPhotos < count);
     box.textContent = quotaText(status, count);
+    if (account.canEarn && !status.unlimited && status.remainingPhotos < count) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'btn secondary';
+      add.textContent = 'Adicionar créditos';
+      add.onclick = async () => {
+        if (state.exporting || preparingExport || account.playing) return;
+        add.disabled = true;
+        const process = await account.earn({ count, pending: !!state.retryIds });
+        if (state.step !== 4 || state.results || seq !== reviewSequence) return;
+        if (process) await startExport();
+        if (!state.results) await refreshReviewQuota(count);
+      };
+      box.append(add);
+    }
   } catch {
     if (seq === reviewSequence) box.textContent = 'Saldo indisponível. Confira a conexão e atualize Minha conta.';
   }
@@ -4608,21 +4692,20 @@ async function runExport() {
   let allowedBatchCount = pendingCount;
   let quota = null;
   if (pendingCount && isFreeEdition() && isNativeAndroidApp()) {
-    try { quota = await account.authorize(); }
-    catch (error) {
-      toast(error.message, 'error');
-      return;
-    }
-    if (state.mode === 'copy' && !destinationHandle) {
-      toast('Em Salvar, escolha uma pasta para que o aplicativo possa verificar cada cópia.', 'warn');
-      goTo(3);
-      return;
-    }
-    if (quota.remaining === 0) {
-      if (account.canEarn) {
-        if (await account.earn('Saldo diário esgotado')) await refreshReviewQuota(pendingCount);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { quota = await account.authorize(); }
+      catch (error) { toast(error.message, 'error'); return; }
+      if (state.mode === 'copy' && !destinationHandle) {
+        toast('Em Salvar, escolha uma pasta para que o aplicativo possa verificar cada cópia.', 'warn');
+        goTo(3);
         return;
       }
+      if (quota.remaining || !account.canEarn || attempt) break;
+      const process = await account.earn({ count: pendingCount, pending: !!state.retryIds });
+      await refreshReviewQuota(pendingCount);
+      if (!process) return;
+    }
+    if (quota.remaining === 0) {
       await confirmDialog({ title: 'Saldo diário esgotado',
         informational: true,
         text: 'Não há créditos disponíveis agora. A cota diária é renovada à meia-noite, no horário de Brasília.',
@@ -4746,6 +4829,8 @@ function appendIncomplete(card, rows, title, message, allowRetry = false) {
   note.textContent = message;
   section.append(heading, note);
   if (allowRetry) {
+    const actions = document.createElement('div');
+    actions.className = 'pending-actions';
     const retry = document.createElement('button');
     retry.id = 'resumePending';
     retry.type = 'button';
@@ -4759,12 +4844,17 @@ function appendIncomplete(card, rows, title, message, allowRetry = false) {
       add.textContent = 'Adicionar créditos';
       add.onclick = async () => {
         add.disabled = retry.disabled = true;
-        try { await account.earn(); }
+        try {
+          const previous = state.results;
+          const process = await account.earn({ count: rows.length, pending: true });
+          if (process && previous === state.results && state.step === 4) await resumePending();
+        }
         finally { add.disabled = retry.disabled = false; }
       };
-      section.append(add);
+      actions.append(add);
     }
-    section.append(retry);
+    actions.append(retry);
+    section.append(actions);
   }
   const details = document.createElement('details');
   const summary = document.createElement('summary');

@@ -11,7 +11,7 @@ assert.ok(emptyState, 'emptyState deve existir');
 assert.ok(emptyState.indexOf('for="zipFiles"') < emptyState.indexOf('for="files"'), 'Importar ZIP deve vir antes de Escolher fotos');
 assert.match(emptyState, /class="btn primary" for="zipFiles"/, 'Importar ZIP deve ser o botão principal');
 assert.match(emptyState, /class="btn secondary js-pick-files" for="files"/, 'Escolher fotos deve deixar de ser principal');
-assert.match(app, /if \(pendingCount && isFreeEdition\(\) && isNativeAndroidApp\(\)\) \{\s*try \{ quota = await account.authorize\(\)/);
+assert.match(app, /if \(pendingCount && isFreeEdition\(\) && isNativeAndroidApp\(\)\) \{\s*for \(let attempt = 0; attempt < 2; attempt\+\+\) \{\s*try \{ quota = await account.authorize\(\)/);
 assert.equal((app.match(/account\.authorize\(\)/g) || []).length, 1);
 assert.equal((app.match(/await quota\.reserve\(\)/g) || []).length, 2);
 assert.equal((app.match(/await quota\.finish\(reservation, saved\)/g) || []).length, 2);
